@@ -1,20 +1,36 @@
 # termfold
 
-> **Status: research build.** This code is not production-ready. It is being hardened toward a production release, and interfaces, formats and results may change without notice.
+A Rust library for terminal programs on Linux: it reads keys and mouse events, switches the terminal to raw mode and writes ANSI escape codes.
+
+## Status
+
+Research preview, version 0.1.0. The API is not stable and the crate is not on crates.io (`publish = false`). Linux only. It is a supported subset, not a drop-in replacement for crossterm or ratatui. `#![forbid(unsafe_code)]` is set in `src/lib.rs`.
 
 [![CI](https://github.com/webfold-ai/termfold/actions/workflows/ci.yml/badge.svg)](https://github.com/webfold-ai/termfold/actions/workflows/ci.yml)
 
-Terminal input parsing and ANSI output for Rust. Provides Linux raw-mode helpers, keyboard and mouse
-event parsing, and escape writers. A compatibility module exposes selected items under
-crossterm-shaped paths. Pre-release. This is a supported subset, not a drop-in crossterm or ratatui
-replacement.
+## What it does
 
-**Status: 0.1.0, pre-release (`publish = false`).** The API is not stable and the crate is not on
-crates.io. Read the limitations below before using it. The crate also re-exports the text-layout
-types `Box` and `Ruler` from [`ruler`](https://github.com/webfold-ai/ruler). `#![forbid(unsafe_code)]`
-is set in `src/lib.rs`.
+You can parse the bytes a terminal sends into key and mouse events, put the terminal in raw mode, read events, and write cursor, colour and screen-control sequences. A compatibility module exposes selected items under crossterm-style paths (`crossterm::{terminal, event, cursor, style}`). The crate also re-exports the text-layout types `Box` and `Ruler` from [`ruler`](https://github.com/webfold-ai/ruler).
 
-## Smallest working example
+## Capabilities
+
+| Feature | Status | Notes |
+|---|---|---|
+| Raw mode (`enable_raw_mode`, `TerminalGuard`) | Works on Linux | Shells out to `stty -F /dev/tty` (GNU coreutils). Not supported on BSD or macOS. |
+| Terminal size (`size`) | Works on Linux | `stty size`. Falls back to 80x24 if the output cannot be parsed. |
+| Blocking read (`read`) | Works | Reads one key or escape sequence from `/dev/stdin`. |
+| Non-blocking poll (`poll`) | Best effort | Spawns a thread that cannot be cancelled; it stays alive until input arrives. |
+| Key parsing (`parse_event`) | Works, fuzzed | Single keys, CSI (arrows, Home/End, function and editing keys), Alt-prefixed keys. Unrecognised sequences become `KeyCode::Esc`. |
+| Mouse parsing and capture | Works | SGR 1006 reports. Coordinates are 0-based and clamped to `u16`. |
+| `Event::Resize` | Not produced | The variant exists, but nothing in the crate emits it. |
+| ANSI escape writers | Works | Cursor movement and visibility, alternate screen, clear, 0-255 colour, bold, flush. They write to stdout. |
+| `crossterm` module | Path shim | Re-exports `terminal` items under `crossterm::{terminal, event, cursor, style}`. No `execute!` or `queue!`, no command types, no `MouseEvent` or `KeyEventKind`. `enable_raw_mode` returns a guard rather than `()`. |
+| `Box`, `Ruler` | Re-export | From `ruler`, pinned in `Cargo.toml`. |
+| Windows, macOS | Not supported | Linux only. |
+| Image output, ratatui adapters | Not compiled | See "Experimental source (not compiled)". |
+
+
+## Quick start
 
 Parsing needs no terminal, so this runs anywhere. It is compiled and run as a doc test by
 `cargo test`.
@@ -50,23 +66,6 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-## Capabilities
-
-| Feature | Status | Notes |
-|---|---|---|
-| Raw mode (`enable_raw_mode`, `TerminalGuard`) | Works on Linux | Shells out to `stty -F /dev/tty` (GNU coreutils). Not supported on BSD or macOS. |
-| Terminal size (`size`) | Works on Linux | `stty size`. Falls back to 80x24 if the output cannot be parsed. |
-| Blocking read (`read`) | Works | Reads one key or escape sequence from `/dev/stdin`. |
-| Non-blocking poll (`poll`) | Best effort | Spawns a thread that cannot be cancelled; it stays alive until input arrives. |
-| Key parsing (`parse_event`) | Works, fuzzed | Single keys, CSI (arrows, Home/End, function and editing keys), Alt-prefixed keys. Unrecognised sequences become `KeyCode::Esc`. |
-| Mouse parsing and capture | Works | SGR 1006 reports. Coordinates are 0-based and clamped to `u16`. |
-| `Event::Resize` | Not produced | The variant exists, but nothing in the crate emits it. |
-| ANSI escape writers | Works | Cursor movement and visibility, alternate screen, clear, 0-255 colour, bold, flush. They write to stdout. |
-| `crossterm` module | Path shim | Re-exports `terminal` items under `crossterm::{terminal, event, cursor, style}`. No `execute!` or `queue!`, no command types, no `MouseEvent` or `KeyEventKind`. `enable_raw_mode` returns a guard rather than `()`. |
-| `Box`, `Ruler` | Re-export | From `ruler`, pinned in `Cargo.toml`. |
-| Windows, macOS | Not supported | Linux only. |
-| Image output, ratatui adapters | Not compiled | See "Experimental source (not compiled)". |
-
 ## Modules
 
 | Module | Contents |
@@ -74,31 +73,6 @@ fn main() -> std::io::Result<()> {
 | `terminal` | The items in the table above |
 | `crossterm` | Path shim over `terminal` |
 | crate root | `Box` and `Ruler` from `ruler`, pinned to `ruler` rev `a37d96c` |
-
-## Experimental source (not compiled)
-
-These files are in the tree for reference only. They are not in the module tree, are not part of any
-build, and are not available features.
-
-- `src/image.rs` and `src/image/graphics.rs`: half-block, kitty and sixel image output.
-- `src/ratatui_compat.rs`: ratatui widget adapters.
-
-They import a `tui` module (`Buffer`, `Cell`, `Color`, `Modifier`, `Rect`, `Style`, widget types)
-that is not in this repository. `ratatui_compat` also needs the `ratatui` crate, which is not a
-dependency. Restoring them needs a decision: vendor the `tui` types here, or depend on the crate that
-owns them.
-
-## Platform and behaviour
-
-- `enable_raw_mode`, `size` and the mouse-capture helpers rely on `stty -F /dev/tty` (GNU coreutils
-  syntax). This is **tested on Linux only**. BSD and macOS `stty` use different options and are not
-  supported by the current code.
-- `read()` opens `/dev/stdin` on every call and reads one escape sequence.
-- `poll()` starts a thread that reads stdin. The source notes that the thread cannot be cancelled
-  and stays alive until input arrives, and the byte it reads is consumed. Treat it as best-effort.
-- `parse_event` decodes single-key, CSI (arrows, Home/End, function and editing keys), Alt-prefixed
-  keys, and SGR mouse reports. It is `pub` so that tests and fuzzing can reach it. Unrecognised
-  sequences become `KeyCode::Esc`.
 
 ## Dependencies
 
@@ -128,16 +102,30 @@ long digit runs and clamping of huge mouse coordinates.
 for longer on a daily schedule. Build it locally with `cargo check --manifest-path fuzz/Cargo.toml`.
 Running it needs nightly and `cargo-fuzz`.
 
-## Security
+## Scope and non-goals
 
-See [SECURITY.md](SECURITY.md). Report vulnerabilities through GitHub private advisories, not public
-issues.
+### Platform and behaviour
 
-## Contributing
+- `enable_raw_mode`, `size` and the mouse-capture helpers rely on `stty -F /dev/tty` (GNU coreutils
+  syntax). This is **tested on Linux only**. BSD and macOS `stty` use different options and are not
+  supported by the current code.
+- `read()` opens `/dev/stdin` on every call and reads one escape sequence.
+- `poll()` starts a thread that reads stdin. The source notes that the thread cannot be cancelled
+  and stays alive until input arrives, and the byte it reads is consumed. Treat it as best-effort.
+- `parse_event` decodes single-key, CSI (arrows, Home/End, function and editing keys), Alt-prefixed
+  keys, and SGR mouse reports. It is `pub` so that tests and fuzzing can reach it. Unrecognised
+  sequences become `KeyCode::Esc`.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and
-[CONTRIBUTORS.md](CONTRIBUTORS.md). Supply-chain and OpenSSF practices are in `docs/`.
+Not compiled, kept for reference: `src/image.rs`, `src/image/graphics.rs` (half-block, kitty and sixel image output) and `src/ratatui_compat.rs` (ratatui adapters). They need a `tui` module that is not in this repository, so they are not available features. Windows and macOS are not supported.
 
 ## Licence
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+## Attribution
+
+The crossterm-style paths follow the public API of [crossterm](https://github.com/crossterm-rs/crossterm). The only dependencies are `ruler` and `bitflags`. Contributors are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md); see also [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Security contact
+
+Report vulnerabilities privately through GitHub security advisories. See [SECURITY.md](SECURITY.md). Do not open a public issue.
