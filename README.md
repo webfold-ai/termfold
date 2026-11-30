@@ -1,5 +1,7 @@
 # termfold
 
+![termfold](assets/social-card.png)
+
 A Rust library for terminal programs on Linux: it reads keys and mouse events, switches the terminal to raw mode and writes ANSI escape codes.
 
 ## Status
